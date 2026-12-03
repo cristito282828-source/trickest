@@ -1,4 +1,5 @@
 import type { Prisma } from '@prisma/client';
+import { randomUUID } from 'node:crypto';
 import { NextResponse } from 'next/server';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
@@ -40,8 +41,9 @@ export async function GET(req: Request) {
 
     return NextResponse.json(user);
   } catch (error) {
-    console.error('Error obteniendo ubicación:', error);
-    return NextResponse.json({ error: 'Server error' }, { status: 500 });
+    const errorId = randomUUID();
+    console.error(`[api/user/location][GET][${errorId}] Error obteniendo ubicación:`, error);
+    return NextResponse.json({ error: 'Server error', errorId }, { status: 500 });
   }
 }
 
@@ -120,7 +122,8 @@ export async function PUT(req: Request) {
       user: updatedUser,
     });
   } catch (error) {
-    console.error('Error actualizando ubicación:', error);
-    return NextResponse.json({ error: 'Server error' }, { status: 500 });
+    const errorId = randomUUID();
+    console.error(`[api/user/location][PUT][${errorId}] Error actualizando ubicación:`, error);
+    return NextResponse.json({ error: 'Server error', errorId }, { status: 500 });
   }
 }

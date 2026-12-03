@@ -116,14 +116,18 @@ export default function LocationToggle() {
             window.dispatchEvent(new Event('skater-location-updated'));
           } catch (error) {
             console.error('Error saving location:', error);
-            alert(`❌ ${error instanceof Error ? error.message : t('errorSavingLocation')}`);
+            const message = error instanceof Error ? error.message : t('errorSavingLocation');
+            const reference = error instanceof LocationRequestError && error.errorId
+              ? `\n${t('errorReference', { id: error.errorId })}`
+              : '';
+            alert(`❌ ${message}${reference}`);
           } finally {
             setLoading(false);
           }
         },
         (error) => {
-          console.error('Error getting location:', error);
-          alert('❌ ' + t('couldNotGetLocation'));
+          console.error('Error getting location:', { code: error.code, message: error.message });
+          alert(`❌ ${t('couldNotGetLocation')}\n${t('gpsErrorCode', { code: error.code })}`);
           setLoading(false);
         }
       );
@@ -140,7 +144,11 @@ export default function LocationToggle() {
       window.dispatchEvent(new Event('skater-location-updated'));
     } catch (error) {
       console.error('Error updating location visibility:', error);
-      alert(`❌ ${error instanceof Error ? error.message : t('errorSavingLocation')}`);
+      const message = error instanceof Error ? error.message : t('errorSavingLocation');
+      const reference = error instanceof LocationRequestError && error.errorId
+        ? `\n${t('errorReference', { id: error.errorId })}`
+        : '';
+      alert(`❌ ${message}${reference}`);
     } finally {
       setLoading(false);
     }
@@ -184,9 +192,21 @@ async function saveLocation(body: {
   });
   const result: unknown = await response.json();
   if (!response.ok || !isLocationUpdateResponse(result)) {
-    throw new Error(getResponseError(result) || fallbackError);
+    const errorId = getResponseErrorId(result);
+    console.error('[LocationToggle] Location update request failed', {
+      status: response.status,
+      errorId,
+    });
+    throw new LocationRequestError(getResponseError(result) || fallbackError, errorId);
   }
   return result.user;
+}
+
+class LocationRequestError extends Error {
+  constructor(message: string, readonly errorId?: string) {
+    super(message);
+    this.name = 'LocationRequestError';
+  }
 }
 
 function isLocationStatus(value: unknown): value is { showOnMap: boolean } {
@@ -215,4 +235,9 @@ function isLocationUpdateResponse(value: unknown): value is {
 function getResponseError(value: unknown) {
   if (!value || typeof value !== 'object' || !('error' in value)) return '';
   return typeof value.error === 'string' ? value.error : '';
+}
+
+function getResponseErrorId(value: unknown) {
+  if (!value || typeof value !== 'object' || !('errorId' in value)) return undefined;
+  return typeof value.errorId === 'string' ? value.errorId : undefined;
 }

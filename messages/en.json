@@ -1776,6 +1776,8 @@
     "noGeolocation": "Your browser does not support geolocation.",
     "errorSavingLocation": "Error saving location",
     "couldNotGetLocation": "Could not get your location. Check browser permissions.",
+    "gpsErrorCode": "GPS error code: {code}",
+    "errorReference": "Support reference: {id}",
     "visibleOnMap": "Visible on map - Click to hide",
     "appearOnMap": "Appear on map - Click to show"
   },

@@ -1769,6 +1769,8 @@
     "noGeolocation": "Tu navegador no soporta geolocalización.",
     "errorSavingLocation": "Error al guardar ubicación",
     "couldNotGetLocation": "No se pudo obtener tu ubicación. Revisa los permisos del navegador.",
+    "gpsErrorCode": "Código GPS: {code}",
+    "errorReference": "Referencia para soporte: {id}",
     "visibleOnMap": "Visible en el mapa - Clic para ocultar",
     "appearOnMap": "Aparecer en el mapa - Clic para mostrar"
   },
