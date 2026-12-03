@@ -5,10 +5,59 @@ export const skateLetters = ['S', 'K', 'A', 'T', 'E'] as const;
 export const skateGameRadiusMeters = 100;
 export const skateGameLocationFreshnessMs = 5 * 60_000;
 
+export interface SkateGameLocation {
+  latitude: number | null;
+  longitude: number | null;
+  showOnMap: boolean;
+  locationUpdatedAt: Date | null;
+}
+
 export function hasFreshSkateGameLocation(locationUpdatedAt: Date | null | undefined) {
   return Boolean(
     locationUpdatedAt &&
     Date.now() - locationUpdatedAt.getTime() <= skateGameLocationFreshnessMs
+  );
+}
+
+export function hasCurrentSharedSkateGameLocation(
+  user: SkateGameLocation | null | undefined
+): user is SkateGameLocation & { latitude: number; longitude: number } {
+  return Boolean(
+    user?.showOnMap &&
+    user.latitude !== null &&
+    user.longitude !== null &&
+    hasFreshSkateGameLocation(user.locationUpdatedAt)
+  );
+}
+
+export function areSkateGameParticipantsNearby(
+  participants: readonly (SkateGameLocation | null | undefined)[]
+) {
+  const withCurrentLocations = participants.filter(hasCurrentSharedSkateGameLocation);
+  if (withCurrentLocations.length !== participants.length) return false;
+
+  for (let first = 0; first < withCurrentLocations.length; first += 1) {
+    for (let second = first + 1; second < withCurrentLocations.length; second += 1) {
+      if (calculateDistanceMeters(
+        withCurrentLocations[first].latitude,
+        withCurrentLocations[first].longitude,
+        withCurrentLocations[second].latitude,
+        withCurrentLocations[second].longitude
+      ) > skateGameRadiusMeters) return false;
+    }
+  }
+  return true;
+}
+
+export function isEligibleSkateGameJudge(user: {
+  role: string;
+  isActive: boolean;
+  profileStatus: string;
+} | null | undefined) {
+  return Boolean(
+    user?.isActive &&
+    user.profileStatus === 'complete' &&
+    ['skater', 'judge', 'admin'].includes(user.role)
   );
 }
 

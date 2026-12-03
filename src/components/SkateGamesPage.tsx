@@ -68,6 +68,8 @@ export default function SkateGamesPage() {
 
   useEffect(() => {
     void loadGames();
+    const interval = window.setInterval(() => void loadGames(), 15_000);
+    return () => window.clearInterval(interval);
   }, [loadGames]);
 
   const loadNearbyUsers = useCallback(async () => {
@@ -291,10 +293,7 @@ export default function SkateGamesPage() {
               <div className="grid gap-3">
                 {judgeQueue.map((game) => (
                   <article key={game.id} className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-purple-900/70 bg-neutral-900 p-4 md:p-5">
-                    <Link
-                      href={`/dashboard/skate-games/${game.id}`}
-                      className="min-w-0 flex-1 rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-purple-400"
-                    >
+                    <div className="min-w-0 flex-1">
                       <p className="font-black text-white">
                         {userName(game.challenger)} vs. {userName(game.opponent)}
                       </p>
@@ -302,7 +301,7 @@ export default function SkateGamesPage() {
                         <MdLocationOn />
                         {game.spot ? `${game.spot.name}${game.spot.city ? ` · ${game.spot.city}` : ''}` : t('challengerLocation')}
                       </p>
-                    </Link>
+                    </div>
                     <button
                       type="button"
                       onClick={() => void claimGame(game.id)}

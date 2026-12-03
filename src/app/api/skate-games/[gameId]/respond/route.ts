@@ -3,7 +3,14 @@ import { SkateGameStatus } from '@prisma/client';
 import prisma from '@/app/lib/prisma';
 import { authOptions } from '@/lib/auth';
 import { errorResponse, successResponse } from '@/lib/validation';
-import { parsePositiveInteger } from '@/lib/skate-games';
+import {
+  areSkateGameParticipantsNearby,
+  hasCurrentSharedSkateGameLocation,
+  isEligibleSkateGameJudge,
+  parsePositiveInteger,
+  skateGameLocationFreshnessMs,
+  skateGameRadiusMeters,
+} from '@/lib/skate-games';
 
 export async function POST(
   request: Request,
@@ -113,23 +120,76 @@ export async function POST(
         })),
       });
       if (status === SkateGameStatus.AWAITING_JUDGE) {
-        const judges = await transaction.user.findMany({
-          where: {
-            role: { in: ['judge', 'admin'] },
-            isActive: true,
-            profileStatus: 'complete',
+        const playerLocations = await transaction.user.findMany({
+          where: { email: { in: [game.challengerId, game.opponentId] } },
+          select: {
+            email: true,
+            latitude: true,
+            longitude: true,
+            showOnMap: true,
+            locationUpdatedAt: true,
           },
-          select: { email: true },
         });
+        const locationsByEmail = new Map(playerLocations.map((user) => [user.email, user]));
+        const challenger = locationsByEmail.get(game.challengerId);
+        const opponent = locationsByEmail.get(game.opponentId);
+        let nearbyCandidates: Array<{
+          email: string;
+          role: string;
+          isActive: boolean;
+          profileStatus: string;
+          latitude: number | null;
+          longitude: number | null;
+          showOnMap: boolean;
+          locationUpdatedAt: Date | null;
+        }> = [];
+        if (hasCurrentSharedSkateGameLocation(challenger) && hasCurrentSharedSkateGameLocation(opponent)) {
+          const latitudeDelta = skateGameRadiusMeters / 111_320;
+          const longitudeDelta = latitudeDelta / Math.max(
+            Math.cos(challenger.latitude * Math.PI / 180),
+            0.01
+          );
+          nearbyCandidates = await transaction.user.findMany({
+            where: {
+              email: { notIn: [game.challengerId, game.opponentId] },
+              role: { in: ['skater', 'judge', 'admin'] },
+              isActive: true,
+              profileStatus: 'complete',
+              showOnMap: true,
+              locationUpdatedAt: { gte: new Date(Date.now() - skateGameLocationFreshnessMs) },
+              latitude: {
+                gte: challenger.latitude - latitudeDelta,
+                lte: challenger.latitude + latitudeDelta,
+              },
+              longitude: {
+                gte: challenger.longitude - longitudeDelta,
+                lte: challenger.longitude + longitudeDelta,
+              },
+            },
+            select: {
+              email: true,
+              role: true,
+              isActive: true,
+              profileStatus: true,
+              latitude: true,
+              longitude: true,
+              showOnMap: true,
+              locationUpdatedAt: true,
+            },
+          });
+        }
         await transaction.notification.createMany({
-          data: judges
-            .filter(({ email: judgeEmail }) => judgeEmail !== game.challengerId && judgeEmail !== game.opponentId)
-            .map(({ email: judgeEmail }) => ({
-              userId: judgeEmail,
+          data: nearbyCandidates
+            .filter((candidate) =>
+              isEligibleSkateGameJudge(candidate) &&
+              areSkateGameParticipantsNearby([challenger, opponent, candidate])
+            )
+            .map(({ email: candidateEmail }) => ({
+              userId: candidateEmail,
               type: 'skate_game_judge_queue',
               title: 'Game of Skate needs a judge',
-              message: 'A new nearby game is waiting for a judge to claim it.',
-              link: `/dashboard/skate-games/${gameId}`,
+              message: 'A nearby Game of Skate is waiting for a volunteer judge.',
+              link: '/dashboard/skate-games',
             })),
         });
       }

@@ -5,9 +5,11 @@ import prisma from '@/app/lib/prisma';
 import { authOptions } from '@/lib/auth';
 import { errorResponse, successResponse } from '@/lib/validation';
 import {
+  areSkateGameParticipantsNearby,
   calculateDistanceMeters,
+  hasCurrentSharedSkateGameLocation,
   hasFreshSkateGameLocation,
-  isQualifiedSkateJudge,
+  isEligibleSkateGameJudge,
   skateGameRadiusMeters,
 } from '@/lib/skate-games';
 
@@ -28,8 +30,20 @@ export async function GET() {
     const email = session?.user?.email;
     if (!email) return errorResponse('UNAUTHORIZED', 'Not authenticated', 401);
 
-    const canJudge = await isQualifiedSkateJudge(email);
-    const [games, judgeQueue] = await Promise.all([
+    const viewer = await prisma.user.findUnique({
+      where: { email },
+      select: {
+        role: true,
+        isActive: true,
+        profileStatus: true,
+        showOnMap: true,
+        latitude: true,
+        longitude: true,
+        locationUpdatedAt: true,
+      },
+    });
+    const canJudge = isEligibleSkateGameJudge(viewer) && hasCurrentSharedSkateGameLocation(viewer);
+    const [games, availableGames] = await Promise.all([
       prisma.skateGame.findMany({
         where: {
           OR: [{ challengerId: email }, { opponentId: email }, { judgeId: email }],
@@ -52,6 +66,29 @@ export async function GET() {
         })
         : Promise.resolve([]),
     ]);
+    const participantEmails = Array.from(new Set(
+      availableGames.flatMap((game) => [game.challengerId, game.opponentId])
+    ));
+    const participantLocations = participantEmails.length
+      ? await prisma.user.findMany({
+        where: { email: { in: participantEmails } },
+        select: {
+          email: true,
+          latitude: true,
+          longitude: true,
+          showOnMap: true,
+          locationUpdatedAt: true,
+        },
+      })
+      : [];
+    const locationByEmail = new Map(participantLocations.map((user) => [user.email, user]));
+    const judgeQueue = viewer && canJudge
+      ? availableGames.filter((game) => areSkateGameParticipantsNearby([
+        viewer,
+        locationByEmail.get(game.challengerId),
+        locationByEmail.get(game.opponentId),
+      ]))
+      : [];
     const serializeGame = (game: (typeof games)[number]) => ({
       id: game.id,
       status: game.status,

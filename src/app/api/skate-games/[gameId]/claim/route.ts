@@ -4,11 +4,10 @@ import prisma from '@/app/lib/prisma';
 import { authOptions } from '@/lib/auth';
 import { errorResponse, successResponse } from '@/lib/validation';
 import {
-  calculateDistanceMeters,
-  hasFreshSkateGameLocation,
-  isQualifiedSkateJudge,
+  areSkateGameParticipantsNearby,
+  hasCurrentSharedSkateGameLocation,
+  isEligibleSkateGameJudge,
   parsePositiveInteger,
-  skateGameRadiusMeters,
 } from '@/lib/skate-games';
 
 export async function POST(
@@ -19,9 +18,6 @@ export async function POST(
     const session = await getServerSession(authOptions);
     const email = session?.user?.email;
     if (!email) return errorResponse('UNAUTHORIZED', 'Not authenticated', 401);
-    if (!await isQualifiedSkateJudge(email)) {
-      return errorResponse('FORBIDDEN', 'Only active judges can claim a game', 403);
-    }
 
     const { gameId: rawGameId } = await params;
     const gameId = parsePositiveInteger(rawGameId);
@@ -43,6 +39,9 @@ export async function POST(
       where: { email: { in: [game.challengerId, game.opponentId, email] } },
       select: {
         email: true,
+        role: true,
+        isActive: true,
+        profileStatus: true,
         latitude: true,
         longitude: true,
         showOnMap: true,
@@ -53,36 +52,22 @@ export async function POST(
     const challenger = locations.get(game.challengerId);
     const opponent = locations.get(game.opponentId);
     const judge = locations.get(email);
-    if ([challenger, opponent, judge].some((participant) =>
-      !participant?.showOnMap ||
-      participant.latitude === null ||
-      participant.longitude === null ||
-      !hasFreshSkateGameLocation(participant.locationUpdatedAt)
-    )) {
+    if (!isEligibleSkateGameJudge(judge)) {
+      return errorResponse('FORBIDDEN', 'Only active users with complete profiles can judge a game', 403);
+    }
+    if ([challenger, opponent, judge].some((participant) => !hasCurrentSharedSkateGameLocation(participant))) {
       return errorResponse(
         'LOCATION_REQUIRED',
         'All participants must have location sharing enabled and refresh their location before the judge claims this game',
         409
       );
     }
-
-    const coordinates = [challenger!, opponent!, judge!];
-    for (let first = 0; first < coordinates.length; first += 1) {
-      for (let second = first + 1; second < coordinates.length; second += 1) {
-        const distance = calculateDistanceMeters(
-          coordinates[first].latitude!,
-          coordinates[first].longitude!,
-          coordinates[second].latitude!,
-          coordinates[second].longitude!
-        );
-        if (distance > skateGameRadiusMeters) {
-          return errorResponse(
-            'PARTICIPANTS_NOT_NEARBY',
-            'All three participants must be within 100 meters of each other',
-            409
-          );
-        }
-      }
+    if (!areSkateGameParticipantsNearby([challenger, opponent, judge])) {
+      return errorResponse(
+        'PARTICIPANTS_NOT_NEARBY',
+        'All three participants must be within 100 meters of each other',
+        409
+      );
     }
 
     const claimed = await prisma.$transaction(async (transaction) => {
