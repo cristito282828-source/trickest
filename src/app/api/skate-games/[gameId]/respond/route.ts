@@ -91,6 +91,7 @@ export async function POST(
                 ? 'A player did not approve the match. The game is looking for another judge.'
                 : 'A player did not approve the volunteer judge. Another judge can volunteer.',
               link: '/dashboard/skate-games',
+              metadata: { gameId },
             })),
           });
           return true;
@@ -143,15 +144,22 @@ export async function POST(
         await transaction.notification.createMany({
           data: [game.challengerId, game.opponentId, assignedJudgeId]
             .filter((userId) => userId !== email)
-            .map((userId) => ({
-              userId,
-              type: bothApproved ? 'skate_game_ready' : 'skate_game_judge_approval',
-              title: bothApproved ? 'Game of Skate is ready' : 'Game of Skate judge approval',
-              message: bothApproved
-                ? 'Both players approved the judge. The game is ready to play.'
-                : 'A player approved the volunteer judge. Waiting for the other player.',
-              link: '/dashboard/skate-games',
-            })),
+            .map((userId) => {
+              const isPlayer = userId === game.challengerId || userId === game.opponentId;
+              const type = bothApproved
+                ? 'skate_game_ready'
+                : isPlayer ? 'skate_game_judge_approval' : 'skate_game_judge_update';
+              return {
+                userId,
+                type,
+                title: bothApproved ? 'Game of Skate is ready' : 'Game of Skate judge approval',
+                message: bothApproved
+                  ? 'Both players approved the judge. The game is ready to play.'
+                  : 'A player approved the volunteer judge. Waiting for the other player.',
+                link: '/dashboard/skate-games',
+                metadata: { gameId },
+              };
+            }),
         });
         return { status: bothApproved ? SkateGameStatus.IN_PROGRESS : SkateGameStatus.AWAITING_JUDGE_APPROVAL };
       });

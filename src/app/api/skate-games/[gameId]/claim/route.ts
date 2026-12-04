@@ -94,6 +94,7 @@ export async function POST(
           title: 'Approve your Game of Skate judge',
           message: 'A nearby skater volunteered to judge. Both players must approve before the game starts.',
           link: '/dashboard/skate-games',
+          metadata: { gameId },
         })),
       });
       return true;

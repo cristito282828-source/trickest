@@ -27,7 +27,7 @@ interface Notification {
   link: string | null;
   isRead: boolean;
   createdAt: string;
-  metadata?: Record<string, unknown>;
+  metadata?: Record<string, unknown> | null;
 }
 
 const Appbar = () => {
@@ -39,6 +39,9 @@ const Appbar = () => {
   const [showNotifications, setShowNotifications] = useState(false);
   const [notifications, setNotifications] = useState<Notification[]>([]);
   const [loading, setLoading] = useState(false);
+  const [actionNotificationId, setActionNotificationId] = useState<number | null>(null);
+  const [notificationActionError, setNotificationActionError] = useState<{ id: number; message: string } | null>(null);
+  const [notificationActionMessage, setNotificationActionMessage] = useState<{ id: number; message: string } | null>(null);
   const [userScore, setUserScore] = useState<UserScore | null>(null);
   const [showSpotModal, setShowSpotModal] = useState(false);
   const [modalSpotId, setModalSpotId] = useState<number | null>(null);
@@ -167,6 +170,64 @@ const Appbar = () => {
     }
   };
 
+  const handleSkateGameNotificationAction = async (
+    notification: Notification,
+    accept: boolean
+  ) => {
+    const gameId = getSkateGameNotificationId(notification);
+    if (!gameId || actionNotificationId !== null) return;
+
+    setActionNotificationId(notification.id);
+    setNotificationActionError(null);
+    setNotificationActionMessage(null);
+    try {
+      const response = await fetch(`/api/skate-games/${gameId}/respond`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ accept }),
+      });
+      const result: unknown = await response.json();
+      if (!response.ok) {
+        throw new Error(getApiError(result) || t('skateGamesPage.actionError'));
+      }
+
+      const status = getApiDataStatus(result);
+      const isJudgeApproval = notification.type === 'skate_game_judge_approval';
+      const message = !accept && isJudgeApproval
+        ? t('skateGamesPage.judgeRejected')
+        : status === 'IN_PROGRESS'
+          ? t('skateGamesPage.gameReady')
+          : accept && isJudgeApproval
+            ? t('skateGamesPage.waitingForPlayerApproval')
+          : accept
+            ? t('skateGamesPage.acceptedGame')
+            : t('skateGamesPage.declinedGame');
+      setNotificationActionMessage({ id: notification.id, message });
+      setNotifications((current) =>
+        current.map((item) => item.id === notification.id ? { ...item, isRead: true } : item)
+      );
+
+      const readResponse = await fetch('/api/notifications', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ markAll: false, notificationIds: [notification.id] }),
+      });
+      if (!readResponse.ok) {
+        console.error('Could not mark skate game notification as read:', readResponse.status);
+      }
+      await refreshUnreadCount();
+      await fetchNotifications();
+    } catch (error) {
+      console.error('Error responding to skate game notification:', error);
+      setNotificationActionError({
+        id: notification.id,
+        message: error instanceof Error ? error.message : t('skateGamesPage.actionError'),
+      });
+    } finally {
+      setActionNotificationId(null);
+    }
+  };
+
   const handleMarkAllAsRead = async () => {
     setLoading(true);
     try {
@@ -211,6 +272,10 @@ const Appbar = () => {
         return '💬';
       case 'comment_mention':
         return '💬';
+      case 'skate_game_invitation':
+        return '🛹';
+      case 'skate_game_judge_approval':
+        return '⚖️';
       default:
         return '📬';
     }
@@ -350,43 +415,84 @@ const Appbar = () => {
                     </div>
                   ) : (
                     <div className="divide-y divide-neutral-700">
-                      {notifications.map((notification) => (
-                        <button
-                          key={notification.id}
-                          onClick={() => handleNotificationClick(notification)}
-                          disabled={loading}
-                          className={`w-full p-4 hover:bg-neutral-800 transition-colors text-left ${
-                            !notification.isRead ? 'bg-neutral-800/50' : ''
-                          }`}
-                        >
-                          <div className="flex items-start gap-3">
-                            <div className="flex-shrink-0 w-10 h-10 rounded-lg bg-gradient-to-br from-green-500 to-accent-cyan-600 flex items-center justify-center text-xl">
-                              {getNotificationIcon(notification.type)}
-                            </div>
-                            <div className="flex-1 min-w-0">
-                              <div className="flex items-start justify-between gap-2 mb-1">
-                                <p className={`font-bold text-sm ${notification.isRead ? 'text-neutral-300' : 'text-white'}`}>
-                                  {notification.title}
-                                </p>
-                                {!notification.isRead && (
-                                  <div className="flex-shrink-0 w-2 h-2 bg-green-500 rounded-full"></div>
-                                )}
+                      {notifications.map((notification) => {
+                        const actionType = getSkateGameNotificationAction(notification);
+                        const isProcessing = actionNotificationId === notification.id;
+                        return (
+                          <div
+                            key={notification.id}
+                            className={!notification.isRead ? 'bg-neutral-800/50' : ''}
+                          >
+                            <button
+                              onClick={() => handleNotificationClick(notification)}
+                              disabled={loading || actionNotificationId !== null}
+                              className="w-full p-4 text-left transition-colors hover:bg-neutral-800 disabled:opacity-60"
+                            >
+                              <div className="flex items-start gap-3">
+                                <div className="flex-shrink-0 w-10 h-10 rounded-lg bg-gradient-to-br from-green-500 to-accent-cyan-600 flex items-center justify-center text-xl">
+                                  {getNotificationIcon(notification.type)}
+                                </div>
+                                <div className="flex-1 min-w-0">
+                                  <div className="flex items-start justify-between gap-2 mb-1">
+                                    <p className={`font-bold text-sm ${notification.isRead ? 'text-neutral-300' : 'text-white'}`}>
+                                      {notification.title}
+                                    </p>
+                                    {!notification.isRead && (
+                                      <div className="flex-shrink-0 w-2 h-2 bg-green-500 rounded-full"></div>
+                                    )}
+                                  </div>
+                                  <p className="text-neutral-400 text-xs">{notification.message}</p>
+                                  <p className="text-neutral-500 text-xs mt-1">
+                                    {new Date(notification.createdAt).toLocaleDateString('en-US', {
+                                      day: 'numeric',
+                                      month: 'short',
+                                      hour: '2-digit',
+                                      minute: '2-digit',
+                                    })}
+                                  </p>
+                                </div>
                               </div>
-                              <p className="text-neutral-400 text-xs">
-                                {notification.message}
+                            </button>
+
+                            {actionType && notificationActionMessage?.id !== notification.id && (
+                              <div className="flex gap-2 px-4 pb-4 pl-[4.25rem]">
+                                <button
+                                  type="button"
+                                  disabled={actionNotificationId !== null || loading}
+                                  onClick={() => void handleSkateGameNotificationAction(notification, true)}
+                                  className="rounded-md bg-green-600 px-3 py-2 text-xs font-black uppercase text-white transition-colors hover:bg-green-700 disabled:cursor-not-allowed disabled:opacity-50"
+                                >
+                                  {isProcessing
+                                    ? t('skateGamesPage.saving')
+                                    : actionType === 'challenge'
+                                      ? t('skateGamesPage.accept')
+                                      : t('skateGamesPage.approveJudge')}
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={actionNotificationId !== null || loading}
+                                  onClick={() => void handleSkateGameNotificationAction(notification, false)}
+                                  className="rounded-md bg-neutral-700 px-3 py-2 text-xs font-black uppercase text-white transition-colors hover:bg-neutral-600 disabled:cursor-not-allowed disabled:opacity-50"
+                                >
+                                  {actionType === 'challenge'
+                                    ? t('skateGamesPage.decline')
+                                    : t('skateGamesPage.findAnotherJudge')}
+                                </button>
+                              </div>
+                            )}
+                            {notificationActionError?.id === notification.id && (
+                              <p role="alert" className="px-4 pb-3 pl-[4.25rem] text-xs text-red-300">
+                                {notificationActionError.message}
                               </p>
-                              <p className="text-neutral-500 text-xs mt-1">
-                                {new Date(notification.createdAt).toLocaleDateString('en-US', {
-                                  day: 'numeric',
-                                  month: 'short',
-                                  hour: '2-digit',
-                                  minute: '2-digit',
-                                })}
+                            )}
+                            {notificationActionMessage?.id === notification.id && (
+                              <p role="status" className="px-4 pb-3 pl-[4.25rem] text-xs text-green-300">
+                                {notificationActionMessage.message}
                               </p>
-                            </div>
+                            )}
                           </div>
-                        </button>
-                      ))}
+                        );
+                      })}
                     </div>
                   )}
                 </div>
@@ -415,3 +521,37 @@ const Appbar = () => {
 };
 
 export default Appbar;
+
+function getSkateGameNotificationAction(notification: Notification) {
+  if (!getSkateGameNotificationId(notification)) return null;
+  if (notification.type === 'skate_game_invitation') return 'challenge';
+  if (notification.type === 'skate_game_judge_approval') return 'judge';
+  return null;
+}
+
+function getSkateGameNotificationId(notification: Notification) {
+  const metadataId = notification.metadata?.gameId;
+  const parsedMetadataId = typeof metadataId === 'number' ? metadataId : Number(metadataId);
+  if (Number.isSafeInteger(parsedMetadataId) && parsedMetadataId > 0) return parsedMetadataId;
+
+  const match = notification.link?.match(/\/dashboard\/skate-games\/(\d+)(?:\/|$)/);
+  const parsedLinkId = match ? Number(match[1]) : NaN;
+  return Number.isSafeInteger(parsedLinkId) && parsedLinkId > 0 ? parsedLinkId : null;
+}
+
+function getApiError(value: unknown) {
+  if (!value || typeof value !== 'object' || !('error' in value)) return '';
+  const error = value.error;
+  if (typeof error === 'string') return error;
+  if (error && typeof error === 'object' && 'message' in error && typeof error.message === 'string') {
+    return error.message;
+  }
+  return '';
+}
+
+function getApiDataStatus(value: unknown) {
+  if (!value || typeof value !== 'object' || !('data' in value)) return '';
+  const data = value.data;
+  if (!data || typeof data !== 'object' || !('status' in data)) return '';
+  return typeof data.status === 'string' ? data.status : '';
+}

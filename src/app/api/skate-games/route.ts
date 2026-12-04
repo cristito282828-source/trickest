@@ -225,6 +225,7 @@ export async function POST(request: NextRequest) {
           title: 'Game of Skate invitation',
           message: `${challenger.name || 'A skater'} challenged you to a game nearby.`,
           link: '/dashboard/skate-games',
+          metadata: { gameId: createdGame.id },
         },
       });
       return createdGame;
