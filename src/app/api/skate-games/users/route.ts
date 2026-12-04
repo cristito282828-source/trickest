@@ -1,5 +1,6 @@
 import { NextRequest } from 'next/server';
 import { getServerSession } from 'next-auth';
+import { SkateGameStatus } from '@prisma/client';
 import prisma from '@/app/lib/prisma';
 import { authOptions } from '@/lib/auth';
 import { errorResponse, successResponse } from '@/lib/validation';
@@ -46,6 +47,7 @@ export async function GET(request: NextRequest) {
         }),
       },
       select: {
+        email: true,
         username: true,
         name: true,
         photo: true,
@@ -63,6 +65,7 @@ export async function GET(request: NextRequest) {
       if (distance > skateGameRadiusMeters) return [];
       return [{
         distance,
+        email: user.email,
         user: {
           username: user.username,
           name: user.name,
@@ -71,9 +74,58 @@ export async function GET(request: NextRequest) {
           distanceMeters: Math.round(distance / 10) * 10,
         },
       }];
-    }).sort((first, second) => first.distance - second.distance)
-      .map(({ user }) => user);
-    return successResponse({ users: nearbyUsers, radiusMeters: skateGameRadiusMeters });
+    }).sort((first, second) => first.distance - second.distance);
+    const nearbyEmails = Array.from(new Set(nearbyUsers.map(({ email }) => email)));
+    const activeGames = nearbyEmails.length
+      ? await prisma.skateGame.findMany({
+        where: {
+          status: {
+            in: [
+              SkateGameStatus.PENDING_ACCEPTANCE,
+              SkateGameStatus.AWAITING_JUDGE,
+              SkateGameStatus.AWAITING_JUDGE_APPROVAL,
+              SkateGameStatus.READY,
+              SkateGameStatus.IN_PROGRESS,
+              SkateGameStatus.AWAITING_REPORT,
+            ],
+          },
+          OR: [
+            { challengerId: { in: nearbyEmails } },
+            { opponentId: { in: nearbyEmails } },
+            { judgeId: { in: nearbyEmails } },
+          ],
+        },
+        select: {
+          challengerId: true,
+          opponentId: true,
+          judgeId: true,
+          status: true,
+        },
+      })
+      : [];
+    const availabilityByEmail = new Map<string, 'pending' | 'occupied'>();
+    const occupiedStatuses = new Set<SkateGameStatus>([
+      SkateGameStatus.READY,
+      SkateGameStatus.IN_PROGRESS,
+      SkateGameStatus.AWAITING_REPORT,
+    ]);
+    for (const game of activeGames) {
+      const availability = occupiedStatuses.has(game.status)
+        ? 'occupied'
+        : 'pending';
+      for (const participantEmail of [game.challengerId, game.opponentId, game.judgeId]) {
+        if (participantEmail && (availability === 'occupied' || availabilityByEmail.get(participantEmail) !== 'occupied')) {
+          availabilityByEmail.set(participantEmail, availability);
+        }
+      }
+    }
+    return successResponse({
+      users: nearbyUsers.map(({ email, user }) => ({
+        ...user,
+        availability: availabilityByEmail.get(email) ?? 'available',
+      })),
+      radiusMeters: skateGameRadiusMeters,
+    });
   } catch (error) {
     console.error('[API /skate-games/users] GET error:', error);
     return errorResponse('INTERNAL_ERROR', 'Could not search users', 500);
