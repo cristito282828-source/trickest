@@ -38,7 +38,8 @@ export async function POST(
     const game = await prisma.skateGame.findUnique({ where: { id: gameId } });
     if (!game || (
       game.status !== SkateGameStatus.PENDING_ACCEPTANCE &&
-      game.status !== SkateGameStatus.AWAITING_JUDGE
+      game.status !== SkateGameStatus.AWAITING_JUDGE &&
+      game.status !== SkateGameStatus.AWAITING_JUDGE_APPROVAL
     )) {
       return errorResponse('GAME_NOT_OPEN', 'This game is no longer awaiting acceptance', 409);
     }
@@ -48,6 +49,116 @@ export async function POST(
     if (!isChallenger && !isOpponent && !isAssignedJudge) {
       return errorResponse('FORBIDDEN', 'You are not invited to this game', 403);
     }
+    if (game.status === SkateGameStatus.AWAITING_JUDGE_APPROVAL) {
+      const assignedJudgeId = game.judgeId;
+      if (!assignedJudgeId) {
+        return errorResponse('GAME_NO_LONGER_OPEN', 'This game no longer has a judge to approve', 409);
+      }
+      if (!isChallenger && !isOpponent) {
+        return errorResponse('FORBIDDEN', 'Only the players can approve the volunteer judge', 403);
+      }
+
+      if (!body.accept) {
+        const requeued = await prisma.$transaction(async (transaction) => {
+          const result = await transaction.skateGame.updateMany({
+            where: {
+              id: gameId,
+              status: SkateGameStatus.AWAITING_JUDGE_APPROVAL,
+              judgeId: assignedJudgeId,
+            },
+            data: {
+              status: SkateGameStatus.AWAITING_JUDGE,
+              judgeId: null,
+              judgeAcceptedAt: null,
+              challengerJudgeAcceptedAt: null,
+              opponentJudgeAcceptedAt: null,
+              startedAt: null,
+            },
+          });
+          if (!result.count) return false;
+          await transaction.notification.createMany({
+            data: [
+              { userId: game.challengerId, type: 'skate_game_judge_requeue' },
+              { userId: game.opponentId, type: 'skate_game_judge_requeue' },
+              { userId: assignedJudgeId, type: 'skate_game_judge_rejected' },
+            ].map(({ userId, type }) => ({
+              userId,
+              type,
+              title: type === 'skate_game_judge_rejected'
+                ? 'Judge not approved'
+                : 'Choose another Game of Skate judge',
+              message: type === 'skate_game_judge_rejected'
+                ? 'A player did not approve the match. The game is looking for another judge.'
+                : 'A player did not approve the volunteer judge. Another judge can volunteer.',
+              link: '/dashboard/skate-games',
+            })),
+          });
+          return true;
+        });
+        if (!requeued) return errorResponse('GAME_NO_LONGER_OPEN', 'The judge approval has already changed', 409);
+        return successResponse({ status: SkateGameStatus.AWAITING_JUDGE, judgeRejected: true });
+      }
+
+      const approval = await prisma.$transaction(async (transaction) => {
+        const accepted = await transaction.skateGame.updateMany({
+          where: {
+            id: gameId,
+            status: SkateGameStatus.AWAITING_JUDGE_APPROVAL,
+            judgeId: assignedJudgeId,
+            ...(isChallenger
+              ? { challengerJudgeAcceptedAt: null }
+              : { opponentJudgeAcceptedAt: null }),
+          },
+          data: isChallenger
+            ? { challengerJudgeAcceptedAt: new Date() }
+            : { opponentJudgeAcceptedAt: new Date() },
+        });
+        if (!accepted.count) return null;
+
+        const current = await transaction.skateGame.findUniqueOrThrow({
+          where: { id: gameId },
+          select: {
+            challengerJudgeAcceptedAt: true,
+            opponentJudgeAcceptedAt: true,
+          },
+        });
+        const bothApproved = Boolean(
+          current.challengerJudgeAcceptedAt && current.opponentJudgeAcceptedAt
+        );
+        if (bothApproved) {
+          const started = await transaction.skateGame.updateMany({
+            where: {
+              id: gameId,
+              status: SkateGameStatus.AWAITING_JUDGE_APPROVAL,
+              judgeId: assignedJudgeId,
+            },
+            data: {
+              status: SkateGameStatus.IN_PROGRESS,
+              startedAt: new Date(),
+            },
+          });
+          if (!started.count) return null;
+        }
+
+        await transaction.notification.createMany({
+          data: [game.challengerId, game.opponentId, assignedJudgeId]
+            .filter((userId) => userId !== email)
+            .map((userId) => ({
+              userId,
+              type: bothApproved ? 'skate_game_ready' : 'skate_game_judge_approval',
+              title: bothApproved ? 'Game of Skate is ready' : 'Game of Skate judge approval',
+              message: bothApproved
+                ? 'Both players approved the judge. The game is ready to play.'
+                : 'A player approved the volunteer judge. Waiting for the other player.',
+              link: '/dashboard/skate-games',
+            })),
+        });
+        return { status: bothApproved ? SkateGameStatus.IN_PROGRESS : SkateGameStatus.AWAITING_JUDGE_APPROVAL };
+      });
+      if (!approval) return errorResponse('GAME_NO_LONGER_OPEN', 'The judge approval has already changed', 409);
+      return successResponse({ status: approval.status });
+    }
+
     if (body.accept && game.status !== SkateGameStatus.PENDING_ACCEPTANCE) {
       return errorResponse('GAME_NO_LONGER_ACCEPTING', 'This game is no longer accepting responses', 409);
     }
@@ -72,7 +183,7 @@ export async function POST(
             type: 'skate_game_cancelled',
             title: 'Game of Skate cancelled',
             message: 'A participant declined or cancelled the game invitation.',
-            link: `/dashboard/skate-games/${gameId}`,
+            link: '/dashboard/skate-games',
           })),
         });
         return true;
@@ -116,7 +227,7 @@ export async function POST(
           message: status === SkateGameStatus.IN_PROGRESS
             ? 'All participants accepted. Your game is ready to play.'
             : 'A participant accepted the Game of Skate invitation.',
-          link: `/dashboard/skate-games/${gameId}`,
+          link: '/dashboard/skate-games',
         })),
       });
       if (status === SkateGameStatus.AWAITING_JUDGE) {

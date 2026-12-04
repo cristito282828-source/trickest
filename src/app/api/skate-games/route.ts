@@ -97,6 +97,8 @@ export async function GET() {
       challengerAcceptedAt: game.challengerAcceptedAt,
       opponentAcceptedAt: game.opponentAcceptedAt,
       judgeAcceptedAt: game.judgeAcceptedAt,
+      challengerJudgeAcceptedAt: game.challengerJudgeAcceptedAt,
+      opponentJudgeAcceptedAt: game.opponentJudgeAcceptedAt,
       challengerLetters: game.challengerLetters,
       opponentLetters: game.opponentLetters,
       challenger: { username: game.challenger.username, name: game.challenger.name, photo: game.challenger.photo },
@@ -172,6 +174,7 @@ export async function POST(request: NextRequest) {
             in: [
               SkateGameStatus.PENDING_ACCEPTANCE,
               SkateGameStatus.AWAITING_JUDGE,
+              SkateGameStatus.AWAITING_JUDGE_APPROVAL,
               SkateGameStatus.READY,
               SkateGameStatus.IN_PROGRESS,
               SkateGameStatus.AWAITING_REPORT,
@@ -221,7 +224,7 @@ export async function POST(request: NextRequest) {
           type: 'skate_game_invitation',
           title: 'Game of Skate invitation',
           message: `${challenger.name || 'A skater'} challenged you to a game nearby.`,
-          link: `/dashboard/skate-games/${createdGame.id}`,
+          link: '/dashboard/skate-games',
         },
       });
       return createdGame;

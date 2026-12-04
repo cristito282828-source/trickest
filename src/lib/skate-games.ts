@@ -128,6 +128,8 @@ export function serializeSkateGame(
     challengerAcceptedAt: game.challengerAcceptedAt,
     opponentAcceptedAt: game.opponentAcceptedAt,
     judgeAcceptedAt: game.judgeAcceptedAt,
+    challengerJudgeAcceptedAt: game.challengerJudgeAcceptedAt,
+    opponentJudgeAcceptedAt: game.opponentJudgeAcceptedAt,
     startedAt: game.startedAt,
     completedAt: game.completedAt,
     challengerLetters: game.challengerLetters,

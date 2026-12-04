@@ -3,17 +3,21 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useTranslations } from 'next-intl';
 import { Link } from '@/i18n/routing';
-import { MdArrowForward, MdGavel, MdLocationOn, MdRefresh, MdSportsScore } from 'react-icons/md';
+import { MdGavel, MdLocationOn, MdRefresh, MdSportsScore } from 'react-icons/md';
 
 interface GameListItem {
   id: number;
   status: string;
   createdAt: string;
+  opponentAcceptedAt: string | null;
+  judge: PublicUser | null;
+  judgeAcceptedAt: string | null;
+  challengerJudgeAcceptedAt: string | null;
+  opponentJudgeAcceptedAt: string | null;
   challengerLetters: string;
   opponentLetters: string;
   challenger: PublicUser;
   opponent: PublicUser;
-  judge: PublicUser | null;
   winner: { username: string | null; name: string | null } | null;
   spot: { id: number; name: string; city: string | null } | null;
   viewerRole: 'challenger' | 'opponent' | 'judge';
@@ -35,13 +39,13 @@ export default function SkateGamesPage() {
   const [games, setGames] = useState<GameListItem[]>([]);
   const [judgeQueue, setJudgeQueue] = useState<GameListItem[]>([]);
   const [canJudge, setCanJudge] = useState(false);
-  const [selectedOpponent, setSelectedOpponent] = useState<Candidate | null>(null);
   const [nearbyUsers, setNearbyUsers] = useState<Candidate[]>([]);
   const [loadingNearbyUsers, setLoadingNearbyUsers] = useState(true);
   const [nearbyUsersError, setNearbyUsersError] = useState('');
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [claimingGameId, setClaimingGameId] = useState<number | null>(null);
+  const [respondingGameId, setRespondingGameId] = useState<number | null>(null);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
 
@@ -109,9 +113,8 @@ export default function SkateGamesPage() {
     };
   }, [loadNearbyUsers, nearbyUsersError]);
 
-  const createGame = async (event: React.FormEvent) => {
-    event.preventDefault();
-    if (!selectedOpponent || saving) return;
+  const createGame = async (opponent: Candidate) => {
+    if (saving || !opponent.username) return;
     setSaving(true);
     setError('');
     setSuccess('');
@@ -120,13 +123,12 @@ export default function SkateGamesPage() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          opponentUsername: selectedOpponent.username,
+          opponentUsername: opponent.username,
         }),
       });
       const result: unknown = await response.json();
       if (!response.ok || !isResponse(result)) throw new Error(getError(result) || t('createError'));
-      setSuccess(t('challengeSent'));
-      setSelectedOpponent(null);
+      setSuccess(t('challengeSent', { name: userName(opponent) }));
       await loadGames();
       await loadNearbyUsers();
     } catch (createError) {
@@ -134,6 +136,41 @@ export default function SkateGamesPage() {
       setError(createError instanceof Error ? createError.message : t('createError'));
     } finally {
       setSaving(false);
+    }
+  };
+
+  const respondToGame = async (game: GameListItem, accept: boolean) => {
+    if (respondingGameId !== null) return;
+    setRespondingGameId(game.id);
+    setError('');
+    setSuccess('');
+    try {
+      const response = await fetch(`/api/skate-games/${game.id}/respond`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ accept }),
+      });
+      const result: unknown = await response.json();
+      if (!response.ok || !isResponse(result)) {
+        throw new Error(getError(result) || t('actionError'));
+      }
+      const status = getData(result).status;
+      const message = !accept && status === 'AWAITING_JUDGE'
+        ? t('judgeRejected')
+        : status === 'CANCELLED'
+          ? game.viewerRole === 'challenger' ? t('cancelledGame') : t('declinedGame')
+          : status === 'IN_PROGRESS'
+            ? t('gameReady')
+            : accept
+              ? t('acceptedGame')
+              : t('declinedGame');
+      setSuccess(message);
+      await loadGames();
+    } catch (actionError) {
+      console.error('Error responding to skate game:', actionError);
+      setError(actionError instanceof Error ? actionError.message : t('actionError'));
+    } finally {
+      setRespondingGameId(null);
     }
   };
 
@@ -226,51 +263,13 @@ export default function SkateGamesPage() {
                   <NearbySkaterCard
                     key={candidate.username}
                     candidate={candidate}
-                    action={selectedOpponent?.username === candidate.username ? t('selectedOpponent') : t('challenge')}
-                    selected={selectedOpponent?.username === candidate.username}
-                    onSelect={() => {
-                      setSelectedOpponent(candidate);
-                      setError('');
-                    }}
+                    action={saving ? t('sending') : t('challenge')}
+                    selected={false}
+                    onSelect={() => void createGame(candidate)}
                     disabled={saving}
                   />
                 ))}
               </div>
-              {selectedOpponent && (
-                <div className="mt-6 rounded-xl border border-cyan-800/70 bg-cyan-950/20 p-4 md:p-5">
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div>
-                      <p className="text-xs font-black uppercase tracking-wider text-cyan-300">{t('opponentSelected')}</p>
-                      <p className="mt-1 font-bold text-white">{userName(selectedOpponent)}</p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSelectedOpponent(null);
-                      }}
-                      className="text-xs font-black uppercase text-cyan-300 hover:text-cyan-100"
-                    >
-                      {t('change')}
-                    </button>
-                  </div>
-                  <div className="mt-5 border-t border-cyan-900/70 pt-4">
-                    <p className="mb-3 flex items-center gap-2 text-sm font-black uppercase tracking-wide text-neutral-200">
-                      <MdGavel className="text-lg text-purple-300" /> {t('judgeQueueNotice')}
-                    </p>
-                    <p className="text-sm leading-6 text-neutral-300">{t('judgeQueueNoticeDescription')}</p>
-                  </div>
-                  <form onSubmit={createGame} className="mt-5">
-                    <button
-                      type="submit"
-                      disabled={saving}
-                      className="group flex w-full items-center justify-center gap-3 rounded-xl bg-cyan-600 px-5 py-4 font-black uppercase tracking-[0.12em] text-white transition-colors hover:bg-cyan-700 disabled:cursor-not-allowed disabled:opacity-50"
-                    >
-                      {saving ? t('sending') : t('sendChallenge')}
-                      {!saving && <MdArrowForward className="text-xl transition-transform group-hover:translate-x-1" />}
-                    </button>
-                  </form>
-                </div>
-              )}
             </>
           )}
         </section>
@@ -332,19 +331,14 @@ export default function SkateGamesPage() {
           ) : (
             <div className="grid gap-3">
               {games.map((game) => (
-                <Link
+                <article
                   key={game.id}
-                  href={`/dashboard/skate-games/${game.id}`}
-                  className="rounded-2xl border border-neutral-800 bg-neutral-900 p-4 transition-colors hover:border-cyan-600 md:p-5"
+                  className="rounded-2xl border border-neutral-800 bg-neutral-900 p-4 md:p-5"
                 >
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <div>
-                      <p className="font-black">
-                        {game.viewerRole === 'challenger'
-                          ? t('challengeAgainst', { name: userName(game.opponent) })
-                          : game.viewerRole === 'opponent'
-                            ? t('challengedBy', { name: userName(game.challenger) })
-                            : t('judgingGame', { first: userName(game.challenger), second: userName(game.opponent) })}
+                      <p className="font-black text-white">
+                        {userName(game.challenger)} <span className="text-cyan-300">vs.</span> {userName(game.opponent)}
                       </p>
                       <p className="mt-1 flex items-center gap-1 text-xs text-neutral-400">
                         <MdLocationOn />
@@ -363,7 +357,117 @@ export default function SkateGamesPage() {
                       </span>
                     )}
                   </div>
-                </Link>
+                  {game.status === 'PENDING_ACCEPTANCE' && (
+                    <div className="mt-4 flex flex-wrap items-center gap-2">
+                      {game.viewerRole === 'opponent' || game.viewerRole === 'judge' ? (
+                        <>
+                          <span className="mr-auto text-sm text-amber-200">{t('challengeNeedsResponse')}</span>
+                          <button
+                            type="button"
+                            disabled={respondingGameId !== null}
+                            onClick={() => void respondToGame(game, true)}
+                            className="rounded-lg bg-green-600 px-4 py-2 text-xs font-black uppercase text-white hover:bg-green-700 disabled:opacity-50"
+                          >
+                            {t('accept')}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={respondingGameId !== null}
+                            onClick={() => void respondToGame(game, false)}
+                            className="rounded-lg bg-neutral-700 px-4 py-2 text-xs font-black uppercase text-white hover:bg-neutral-600 disabled:opacity-50"
+                          >
+                            {t('decline')}
+                          </button>
+                        </>
+                      ) : (
+                        <>
+                          <p className="mr-auto text-sm text-amber-200">{t('waitingForOpponent')}</p>
+                          <button
+                            type="button"
+                            disabled={respondingGameId !== null}
+                            onClick={() => void respondToGame(game, false)}
+                            className="rounded-lg bg-neutral-700 px-4 py-2 text-xs font-black uppercase text-white hover:bg-neutral-600 disabled:opacity-50"
+                          >
+                            {t('cancelGame')}
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  )}
+                  {game.status === 'AWAITING_JUDGE' && (
+                    <div className="mt-4 flex flex-wrap items-center gap-3 rounded-lg border border-amber-800/70 bg-amber-950/30 p-3 text-sm text-amber-100">
+                      <p className="mr-auto"><MdGavel className="mr-2 inline" />{t('waitingForJudge')}</p>
+                      {game.viewerRole !== 'judge' && (
+                        <button
+                          type="button"
+                          disabled={respondingGameId !== null}
+                          onClick={() => void respondToGame(game, false)}
+                          className="rounded-lg bg-neutral-700 px-4 py-2 text-xs font-black uppercase text-white hover:bg-neutral-600 disabled:opacity-50"
+                        >
+                          {t('cancelGame')}
+                        </button>
+                      )}
+                    </div>
+                  )}
+                  {game.status === 'AWAITING_JUDGE_APPROVAL' && (
+                    <div className="mt-4 rounded-lg border border-purple-800/70 bg-purple-950/30 p-3">
+                      <p className="text-sm font-bold text-purple-100">
+                        <MdGavel className="mr-2 inline" />
+                        {t('judgeAwaitingApproval', { name: game.judge ? userName(game.judge) : t('notAssigned') })}
+                      </p>
+                      <p className="mt-2 text-xs text-neutral-300">
+                        {t('playerApprovals', {
+                          challenger: game.challengerJudgeAcceptedAt ? t('accepted') : t('waiting'),
+                          opponent: game.opponentJudgeAcceptedAt ? t('accepted') : t('waiting'),
+                        })}
+                      </p>
+                      {game.viewerRole !== 'judge' && (
+                        (game.viewerRole === 'challenger' && !game.challengerJudgeAcceptedAt) ||
+                        (game.viewerRole === 'opponent' && !game.opponentJudgeAcceptedAt)
+                      ) ? (
+                        <div className="mt-3 flex flex-wrap gap-2">
+                          <button
+                            type="button"
+                            disabled={respondingGameId !== null}
+                            onClick={() => void respondToGame(game, true)}
+                            className="rounded-lg bg-green-600 px-4 py-2 text-xs font-black uppercase text-white hover:bg-green-700 disabled:opacity-50"
+                          >
+                            {t('approveJudge')}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={respondingGameId !== null}
+                            onClick={() => void respondToGame(game, false)}
+                            className="rounded-lg bg-neutral-700 px-4 py-2 text-xs font-black uppercase text-white hover:bg-neutral-600 disabled:opacity-50"
+                          >
+                            {t('findAnotherJudge')}
+                          </button>
+                        </div>
+                      ) : (
+                        <p className="mt-2 text-xs text-purple-200">{t('waitingForPlayerApproval')}</p>
+                      )}
+                    </div>
+                  )}
+                  {game.status === 'IN_PROGRESS' && (
+                    <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-cyan-800/70 bg-cyan-950/30 p-3">
+                      <p className="text-sm font-bold text-cyan-100">{t('gameReady')}</p>
+                      <Link
+                        href={`/dashboard/skate-games/${game.id}`}
+                        className="rounded-lg bg-cyan-600 px-4 py-2 text-xs font-black uppercase text-white hover:bg-cyan-700"
+                      >
+                        {t('openGame')}
+                      </Link>
+                    </div>
+                  )}
+                  {game.status === 'COMPLETED' && (
+                    <Link
+                      href={`/dashboard/skate-games/${game.id}`}
+                      className="mt-4 inline-flex rounded-lg bg-neutral-800 px-4 py-2 text-xs font-black uppercase text-white hover:bg-neutral-700"
+                    >
+                      {t('viewResult')}
+                    </Link>
+                  )}
+                </article>
               ))}
             </div>
           )}
@@ -432,6 +536,7 @@ function statusTranslationKey(status: string) {
   const keys: Record<string, string> = {
     PENDING_ACCEPTANCE: 'statusPending',
     AWAITING_JUDGE: 'statusAwaitingJudge',
+    AWAITING_JUDGE_APPROVAL: 'statusAwaitingJudgeApproval',
     READY: 'statusReady',
     IN_PROGRESS: 'statusPlaying',
     AWAITING_REPORT: 'statusAwaitingReport',
@@ -443,6 +548,7 @@ function statusTranslationKey(status: string) {
 
 function statusClass(status: string) {
   if (status === 'COMPLETED') return 'bg-green-950 text-green-300';
+  if (status === 'AWAITING_JUDGE_APPROVAL') return 'bg-purple-950 text-purple-300';
   if (status === 'IN_PROGRESS' || status === 'AWAITING_REPORT') return 'bg-cyan-950 text-cyan-300';
   if (status === 'CANCELLED') return 'bg-neutral-800 text-neutral-500';
   return 'bg-amber-950 text-amber-300';

@@ -32,6 +32,8 @@ interface SkateGame {
   challengerAcceptedAt: string | null;
   opponentAcceptedAt: string | null;
   judgeAcceptedAt: string | null;
+  challengerJudgeAcceptedAt: string | null;
+  opponentJudgeAcceptedAt: string | null;
   startedAt: string | null;
   completedAt: string | null;
   challengerLetters: string;
@@ -268,6 +270,46 @@ export default function SkateGameWorkspace({ gameId }: { gameId: string }) {
             </div>
           )}
 
+          {game.status === 'AWAITING_JUDGE_APPROVAL' && (
+            <div className="mt-5 rounded-xl border border-purple-900 bg-purple-950/40 p-4">
+              <p className="text-sm font-bold text-purple-100">
+                <MdGavel className="mr-2 inline" />
+                {t('judgeAwaitingApproval', { name: game.judge ? userName(game.judge) : t('notAssigned') })}
+              </p>
+              <p className="mt-2 text-xs text-neutral-300">
+                {t('playerApprovals', {
+                  challenger: game.challengerJudgeAcceptedAt ? t('accepted') : t('waiting'),
+                  opponent: game.opponentJudgeAcceptedAt ? t('accepted') : t('waiting'),
+                })}
+              </p>
+              {game.viewerRole !== 'judge' && (
+                (game.viewerRole === 'challenger' && !game.challengerJudgeAcceptedAt) ||
+                (game.viewerRole === 'opponent' && !game.opponentJudgeAcceptedAt)
+              ) ? (
+                <div className="mt-3 flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void requestAction('respond', { accept: true }, t('gameReady'))}
+                    className="rounded-lg bg-green-600 px-4 py-2 text-sm font-black text-white hover:bg-green-700 disabled:opacity-50"
+                  >
+                    {t('approveJudge')}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void requestAction('respond', { accept: false }, t('judgeRejected'))}
+                    className="rounded-lg bg-neutral-700 px-4 py-2 text-sm font-bold hover:bg-neutral-600 disabled:opacity-50"
+                  >
+                    {t('findAnotherJudge')}
+                  </button>
+                </div>
+              ) : (
+                <p className="mt-2 text-xs text-purple-200">{t('waitingForPlayerApproval')}</p>
+              )}
+            </div>
+          )}
+
           {(game.status === 'IN_PROGRESS' || game.status === 'AWAITING_REPORT') && (
             <section className="mt-6">
               <div className="mb-4 flex items-center gap-2">
@@ -478,6 +520,7 @@ function statusTranslationKey(status: string) {
   const keys: Record<string, string> = {
     PENDING_ACCEPTANCE: 'statusPending',
     AWAITING_JUDGE: 'statusAwaitingJudge',
+    AWAITING_JUDGE_APPROVAL: 'statusAwaitingJudgeApproval',
     READY: 'statusReady',
     IN_PROGRESS: 'statusPlaying',
     AWAITING_REPORT: 'statusAwaitingReport',

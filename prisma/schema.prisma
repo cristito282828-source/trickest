@@ -351,6 +351,7 @@ model WallRepost {
 enum SkateGameStatus {
   PENDING_ACCEPTANCE
   AWAITING_JUDGE
+  AWAITING_JUDGE_APPROVAL
   READY
   IN_PROGRESS
   AWAITING_REPORT
@@ -368,6 +369,8 @@ model SkateGame {
   challengerAcceptedAt  DateTime        @default(now())
   opponentAcceptedAt    DateTime?
   judgeAcceptedAt       DateTime?
+  challengerJudgeAcceptedAt DateTime?
+  opponentJudgeAcceptedAt   DateTime?
   startedAt             DateTime?
   completedAt           DateTime?
   challengerLetters     String          @default("")

@@ -80,8 +80,9 @@ export async function POST(
         data: {
           judgeId: email,
           judgeAcceptedAt: new Date(),
-          status: SkateGameStatus.IN_PROGRESS,
-          startedAt: new Date(),
+          challengerJudgeAcceptedAt: null,
+          opponentJudgeAcceptedAt: null,
+          status: SkateGameStatus.AWAITING_JUDGE_APPROVAL,
         },
       });
       if (!result.count) return false;
@@ -89,10 +90,10 @@ export async function POST(
       await transaction.notification.createMany({
         data: [game.challengerId, game.opponentId].map((userId) => ({
           userId,
-          type: 'skate_game_judge_assigned',
-          title: 'Game of Skate judge assigned',
-          message: 'A judge has taken your game. Your match is ready to play.',
-          link: `/dashboard/skate-games/${gameId}`,
+          type: 'skate_game_judge_approval',
+          title: 'Approve your Game of Skate judge',
+          message: 'A nearby skater volunteered to judge. Both players must approve before the game starts.',
+          link: '/dashboard/skate-games',
         })),
       });
       return true;
@@ -101,7 +102,7 @@ export async function POST(
       return errorResponse('GAME_NO_LONGER_AVAILABLE', 'Another judge has already claimed this game', 409);
     }
 
-    return successResponse({ status: SkateGameStatus.IN_PROGRESS });
+    return successResponse({ status: SkateGameStatus.AWAITING_JUDGE_APPROVAL });
   } catch (error) {
     console.error('[API /skate-games/[gameId]/claim] POST error:', error);
     return errorResponse('INTERNAL_ERROR', 'Could not claim the skate game', 500);
